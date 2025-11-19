@@ -1,6 +1,7 @@
 package middleware
 
 import (
+	"context"
 	"errors"
 	"net/http"
 
@@ -11,13 +12,30 @@ import (
 
 var UnAuthorizedError = errors.New("Invalid username or token")
 
+// key for database interface's context
+type contextKey string
+
+const dbKey contextKey = "database"
+
+// Injects DB interface into the request context
+func DBMiddleware(db tools.DataBaseInterface) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			// Add database to context
+			ctx := context.WithValue(r.Context(), dbKey, db)
+
+			// Call the next handler with new context
+			next.ServeHTTP(w, r.WithContext(ctx))
+		})
+	}
+}
+
 func Authorization(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// Logic for Authorizing http request
 
 		var username string = r.URL.Query().Get("username")
 		var token = r.Header.Get("Authorization")
-		var err error
 
 		if username == "" || token == "" {
 			logrus.Error(UnAuthorizedError)
@@ -26,15 +44,16 @@ func Authorization(next http.Handler) http.Handler {
 			return
 		}
 
-		var database *tools.DataBaseInterface
-		database, err = tools.NewDatabase()
-		if err != nil {
+		db, ok := r.Context().Value(dbKey).(tools.DataBaseInterface)
+
+		if !ok {
+			logrus.Error("Could not retrieve database from context")
 			api.InternalErrorHandler(w)
 			return
 		}
 
 		var loginDetails *tools.LoginDetails
-		loginDetails = (*database).GetUserLoginDetails(username)
+		loginDetails = db.GetUserLoginDetails(username)
 
 		if loginDetails == nil || (token != (*loginDetails).AuthToken) {
 			logrus.Error(UnAuthorizedError)
